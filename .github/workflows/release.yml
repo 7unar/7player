@@ -74,6 +74,12 @@ jobs:
             dist/7player-x86_64-unknown-linux-gnu.tar.gz
             dist/7player-x86_64-unknown-linux-gnu.tar.gz.sha256
 
+      - name: Upload checksum artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sha256-linux-x86_64
+          path: dist/7player-x86_64-unknown-linux-gnu.tar.gz.sha256
+
   # Windows has no ALSA dependency: cpal talks to WASAPI directly, so this job
   # needs no system packages. Serialised after Linux so both jobs append to one
   # release instead of racing to create it.
@@ -125,3 +131,160 @@ jobs:
           files: |
             dist/7player-x86_64-pc-windows-msvc.zip
             dist/7player-x86_64-pc-windows-msvc.zip.sha256
+
+  # macOS uses CoreAudio through cpal with no extra system packages. Both Apple
+  # Silicon and Intel targets are built on the Apple Silicon runner using
+  # Xcode's universal macOS SDK.
+  macos:
+    name: macOS (arm64 + x86_64)
+    runs-on: macos-latest
+    needs: linux-x86_64
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          file target/aarch64-apple-darwin/release/7player
+          file target/x86_64-apple-darwin/release/7player
+          ./target/aarch64-apple-darwin/release/7player --version
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version="${GITHUB_REF_NAME#v}"
+          export COPYFILE_DISABLE=1
+
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            package="7player-${version}-${target}"
+            archive="7player-${target}.tar.gz"
+
+            mkdir -p "dist/${package}/docs"
+            cp "target/${target}/release/7player" "dist/${package}/"
+            cp README.md LICENSE NOTICE CHANGELOG.md install.sh "dist/${package}/"
+            cp LICENSES/Apache-2.0.txt "dist/${package}/"
+            cp docs/ARCHITECTURE.md docs/KEYBINDINGS.md "dist/${package}/docs/"
+            cp -r screenshots "dist/${package}/"
+
+            # Flat archive root, matching Linux and Windows so install.sh works
+            # identically on macOS. COPYFILE_DISABLE avoids AppleDouble ._* files.
+            tar -C "dist/${package}" -czf "dist/${archive}" .
+
+            (
+              cd dist
+              shasum -a 256 "${archive}" > "${archive}.sha256"
+            )
+          done
+
+          ls -lh dist
+
+      - name: Attach macOS assets to GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            dist/7player-aarch64-apple-darwin.tar.gz
+            dist/7player-aarch64-apple-darwin.tar.gz.sha256
+            dist/7player-x86_64-apple-darwin.tar.gz
+            dist/7player-x86_64-apple-darwin.tar.gz.sha256
+
+      - name: Upload checksum artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sha256-macos
+          path: |
+            dist/7player-aarch64-apple-darwin.tar.gz.sha256
+            dist/7player-x86_64-apple-darwin.tar.gz.sha256
+
+  # Render the Homebrew formula from the published archive checksums and attach
+  # it to the release. If HOMEBREW_TAP_TOKEN is configured, also push it to the
+  # tap repository (default: <owner>/homebrew-tap) with a `7player` alias.
+  homebrew:
+    name: Homebrew formula
+    runs-on: ubuntu-22.04
+    needs: [linux-x86_64, macos]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download checksums
+        uses: actions/download-artifact@v4
+        with:
+          pattern: sha256-*
+          path: checksums
+          merge-multiple: true
+
+      - name: Render formula
+        run: |
+          set -euo pipefail
+
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+
+          darwin_arm64_sha="$(awk '{print $1}' checksums/7player-aarch64-apple-darwin.tar.gz.sha256)"
+          darwin_x86_64_sha="$(awk '{print $1}' checksums/7player-x86_64-apple-darwin.tar.gz.sha256)"
+          linux_x86_64_sha="$(awk '{print $1}' checksums/7player-x86_64-unknown-linux-gnu.tar.gz.sha256)"
+
+          bash tools/render-homebrew-formula.sh \
+            --repo "${GITHUB_REPOSITORY}" \
+            --version "${version}" \
+            --darwin-arm64-sha "${darwin_arm64_sha}" \
+            --darwin-x86_64-sha "${darwin_x86_64_sha}" \
+            --linux-x86_64-sha "${linux_x86_64_sha}" \
+            > dist/seven-player.rb
+
+          if command -v ruby >/dev/null 2>&1; then
+            ruby -c dist/seven-player.rb
+          fi
+
+      - name: Attach Homebrew formula to GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            dist/seven-player.rb
+
+      - name: Update Homebrew tap (optional)
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${TAP_TOKEN}" ]; then
+            echo "HOMEBREW_TAP_TOKEN is not set; skipping tap update (seven-player.rb is attached to the release)."
+            exit 0
+          fi
+
+          version="${GITHUB_REF_NAME#v}"
+          tap_repo="${TAP_REPO:-${GITHUB_REPOSITORY_OWNER}/homebrew-tap}"
+
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${tap_repo}.git" tap
+          mkdir -p tap/Formula tap/Aliases
+          cp dist/seven-player.rb tap/Formula/seven-player.rb
+          ln -sfn ../Formula/seven-player.rb tap/Aliases/7player
+
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/seven-player.rb Aliases/7player
+          if git diff --cached --quiet; then
+            echo "Tap already up to date."
+          else
+            git commit -m "seven-player ${version}"
+            git push origin HEAD
+          fi

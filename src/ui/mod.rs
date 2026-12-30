@@ -1453,8 +1453,7 @@ fn lyric_window<'a>(app: &App, height: usize) -> Vec<Line<'a>> {
     let active = active_raw.clamp(0, total.saturating_sub(1) as i64) as usize;
     let (start, end) = lyric_bounds(total, height, active);
     let mut out = Vec::new();
-    for idx in start..end {
-        let line = &lyrics.lines[idx];
+    for (idx, line) in lyrics.lines.iter().enumerate().take(end).skip(start) {
         let is_active = app.lyrics.active == Some(idx) && app.lyrics.offset == 0;
         let distance = idx.abs_diff(active);
         let (fg, modifier) = if is_active {
