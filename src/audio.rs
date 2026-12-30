@@ -288,7 +288,7 @@ impl Engine {
             Ok(Ok((stream, sink))) => {
                 self.stream = Some(stream);
                 self.sink = Some(sink);
-                self.set_backend("ALSA / PulseAudio");
+                self.set_backend(default_backend_name());
             }
             Ok(Err(err)) => {
                 self.silent_mode = true;
@@ -555,6 +555,18 @@ impl Engine {
     }
 }
 
+fn backend_name_for_os(os: &str) -> &'static str {
+    match os {
+        "macos" => "CoreAudio",
+        "windows" => "WASAPI",
+        _ => "ALSA / PulseAudio",
+    }
+}
+
+fn default_backend_name() -> &'static str {
+    backend_name_for_os(std::env::consts::OS)
+}
+
 /// Redirect fd 2 to `/dev/null` for the duration of `f`, then restore it.
 ///
 /// ALSA prints configuration errors directly to stderr from C, bypassing Rust's
@@ -676,5 +688,16 @@ mod tests {
         let snap = PlaybackSnapshot::default();
         assert_eq!(snap.status, AudioStatus::Stopped);
         assert!(snap.volume > 0.0);
+    }
+
+    #[test]
+    fn backend_name_matches_target_os() {
+        assert_eq!(backend_name_for_os("macos"), "CoreAudio");
+        assert_eq!(backend_name_for_os("windows"), "WASAPI");
+        assert_eq!(backend_name_for_os("linux"), "ALSA / PulseAudio");
+        assert_eq!(
+            default_backend_name(),
+            backend_name_for_os(std::env::consts::OS)
+        );
     }
 }

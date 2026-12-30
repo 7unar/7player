@@ -69,3 +69,69 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+  # macOS needs no system packages: cpal uses CoreAudio directly. We also
+  # cross-compile the Intel target on the Apple Silicon runner so both release
+  # targets are verified on every PR.
+  check-macos:
+    name: macos / fmt / clippy / test
+    runs-on: macos-latest
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build native and x86_64-apple-darwin
+        run: |
+          cargo build --locked
+          cargo build --locked --target x86_64-apple-darwin
+
+      - name: Verify installer and Homebrew formula script
+        run: |
+          set -euo pipefail
+          bash -n install.sh
+          bash -n tools/render-homebrew-formula.sh
+
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          bash tools/render-homebrew-formula.sh \
+            --version 0.1.1 \
+            --darwin-arm64-sha 0000000000000000000000000000000000000000000000000000000000000001 \
+            --darwin-x86_64-sha 0000000000000000000000000000000000000000000000000000000000000002 \
+            --linux-x86_64-sha 0000000000000000000000000000000000000000000000000000000000000003 \
+            > "${tmp}/seven-player.rb"
+          ruby -c "${tmp}/seven-player.rb"
+
+          case "$(uname -m)" in
+            arm64 | aarch64) target="aarch64-apple-darwin" ;;
+            x86_64 | amd64) target="x86_64-apple-darwin" ;;
+            *) echo "unexpected arch: $(uname -m)" >&2; exit 1 ;;
+          esac
+          archive="7player-${target}.tar.gz"
+
+          mkdir -p "${tmp}/pkg" "${tmp}/repo" "${tmp}/prefix"
+          cp target/debug/7player "${tmp}/pkg/7player"
+          COPYFILE_DISABLE=1 tar -C "${tmp}/pkg" -czf "${tmp}/repo/${archive}" .
+          ( cd "${tmp}/repo" && shasum -a 256 "${archive}" > "${archive}.sha256" )
+          BASE_URL="file://${tmp}/repo" PREFIX="${tmp}/prefix" VERSION=0.1.1 bash install.sh
+          "${tmp}/prefix/bin/7player" --version

@@ -4,11 +4,11 @@
 [![Release](https://img.shields.io/github/v/release/7unar/7player?display_name=tag&sort=semver)](https://github.com/7unar/7player/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-1.82%2B-orange.svg)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20WSL-blue.svg)](#安装)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL-blue.svg)](#安装)
 
-一个用 Rust 写的网易云音乐终端播放器。基于 **Ratatui + Crossterm** 构建界面，使用 **Rodio** 解码播放，在 Windows / Linux / WSL 中运行；支持网易云扫码登录、手机号登录、搜索、排行榜、歌单、每日推荐、歌词同步、纯享歌词和 10 套主题。
+一个用 Rust 写的网易云音乐终端播放器。基于 **Ratatui + Crossterm** 构建界面，使用 **Rodio** 解码播放，在 Windows / macOS / Linux / WSL 中运行；支持网易云扫码登录、手机号登录、搜索、排行榜、歌单、每日推荐、歌词同步、纯享歌词和 10 套主题。
 
-A NetEase Cloud Music TUI player for Windows, Linux and WSL, written in Rust.
+A NetEase Cloud Music TUI player for Windows, macOS, Linux and WSL, written in Rust.
 
 [安装](#安装) · [运行](#运行) · [按键](docs/KEYBINDINGS.md) · [配置](#配置与数据) · [架构](docs/ARCHITECTURE.md) · [更新日志](CHANGELOG.md) · [贡献](CONTRIBUTING.md)
 
@@ -73,7 +73,7 @@ A NetEase Cloud Music TUI player for Windows, Linux and WSL, written in Rust.
 - **工程**
   - 异步网络任务 + 独立音频线程，UI 不阻塞
   - 自带 `--check` 联网自检；无需进入 TUI 即可验证 API 是否可用
-  - 46 个单元测试，覆盖加密、Cookie、LRC、数据模型、队列、主题、按键解析、配置和歌词窗口
+  - 47 个单元测试，覆盖加密、Cookie、LRC、数据模型、队列、主题、按键解析、配置、音频后端和歌词窗口
 
 ## 安装
 
@@ -95,6 +95,28 @@ irm https://raw.githubusercontent.com/7unar/7player/main/install.ps1 | iex
 
 播放走 Windows 自带的 **WASAPI**，不需要额外运行库；建议使用 Windows Terminal 且窗口不小于 **120×40**，字体需支持中文（Cascadia Code 或等宽 + 微软雅黑回退）。
 
+### macOS
+
+支持 **Apple Silicon（arm64）** 与 **Intel（x86_64）**：
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/7unar/7player/main/install.sh
+bash install.sh
+```
+
+默认安装到 `~/.local/bin/7player`，自动识别芯片架构并校验 SHA-256。安装到系统路径或指定版本：
+
+```bash
+sudo env PREFIX=/usr/local bash install.sh
+VERSION=0.1.2 bash install.sh
+```
+
+也可以从 [Releases](https://github.com/7unar/7player/releases/latest) 直接下载对应架构压缩包：
+- Apple Silicon：`7player-aarch64-apple-darwin.tar.gz`
+- Intel Mac：`7player-x86_64-apple-darwin.tar.gz`
+
+播放走 macOS 原生 **CoreAudio**，无额外运行库依赖；建议使用 Terminal.app / iTerm2 / Ghostty / WezTerm，窗口不小于 **120×40**。
+
 ### Linux / WSL 一键安装
 
 ```bash
@@ -113,14 +135,19 @@ VERSION=0.1.1 bash install.sh
 
 ### Release 压缩包
 
-预编译包目前只提供 **x86_64**，在 Ubuntu 22.04（glibc 2.35+）上构建；aarch64 或更老的发行版请从源码构建。
+预编译包提供以下平台：
 
-从 [Releases](https://github.com/7unar/7player/releases/latest) 下载
-`7player-x86_64-unknown-linux-gnu.tar.gz`，然后：
+- Windows x86_64：`7player-x86_64-pc-windows-msvc.zip`
+- macOS Apple Silicon：`7player-aarch64-apple-darwin.tar.gz`
+- macOS Intel：`7player-x86_64-apple-darwin.tar.gz`
+- Linux x86_64（Ubuntu 22.04 / glibc 2.35+）：`7player-x86_64-unknown-linux-gnu.tar.gz`
+
+Linux aarch64 或更老的 glibc 发行版请从源码构建。下载对应 `.tar.gz` 后（Linux / macOS 通用）：
 
 ```bash
-tar -xzf 7player-x86_64-unknown-linux-gnu.tar.gz
-sudo install -Dm755 7player /usr/local/bin/7player
+tar -xzf 7player-<target>.tar.gz
+sudo mkdir -p /usr/local/bin
+sudo install -m 755 7player /usr/local/bin/7player
 7player --version
 ```
 
@@ -139,15 +166,16 @@ cd 7player
 cargo build --release
 ```
 
-产物位置：Linux/WSL 是 `./target/release/7player`，Windows 是 `target\release\7player.exe`。
+产物位置：macOS/Linux/WSL 是 `./target/release/7player`，Windows 是 `target\release\7player.exe`。
 
 构建依赖：
 
 - Rust stable ≥ 1.82（推荐 [rustup](https://rustup.rs/)）
-- **仅 Linux/WSL 需要 ALSA 开发库**（Windows 走 WASAPI，无额外系统依赖）
+- **仅 Linux/WSL 需要 ALSA 开发库**（macOS 走 CoreAudio、Windows 走 WASAPI，均无额外音频依赖）
   - Arch: `sudo pacman -S --needed base-devel pkgconf alsa-lib`
   - Debian/Ubuntu: `sudo apt install build-essential pkg-config libasound2-dev`
   - Fedora: `sudo dnf install gcc pkgconf-pkg-config alsa-lib-devel`
+- macOS 需要 Xcode Command Line Tools（`xcode-select --install`）
 - Windows 需要 MSVC 生成工具（rustup 安装时选择 “Desktop development with C++”）
 - 可用的终端，建议 **120×40**，最低约 **100×30**
 - 支持中文和常用符号的等宽字体（Windows Terminal 的 Cascadia Code + 微软雅黑回退即可）
@@ -372,6 +400,8 @@ help = []          # 禁用 ?
 | `~/.cache/7player/audio/` | 下载的音频缓存，可安全删除 |
 | `~/.cache/7player/7player.log` | 少量内部错误日志 |
 
+> macOS 默认使用 `~/Library/Application Support/7player/`（配置与 Cookie）和 `~/Library/Caches/7player/`（音频缓存与日志）；Windows 默认使用 `%APPDATA%\7player` 与 `%LOCALAPPDATA%\7player`。
+
 `config.toml` 示例：
 
 ```toml
@@ -404,7 +434,8 @@ src/
     ├── mod.rs           # 布局、视图、弹窗、播放栏
     └── theme.rs         # 10 套主题调色板
 tools/
-└── ansi2png.py          # 把 tmux ANSI 截图渲染为 PNG
+├── ansi2png.py                  # 把 tmux ANSI 截图渲染为 PNG
+└── render-homebrew-formula.sh   # 根据 Release SHA-256 生成 Homebrew Formula
 ```
 
 更详细的设计说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
